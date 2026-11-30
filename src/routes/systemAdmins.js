@@ -93,7 +93,10 @@ export default async ({
   })
 
   apiServer.get('/v1/system-admins/:id/access-token', async req => {
-    allowAccessTo(req, secrets, [{ type: 'admin', user: { _id: req.params.id } }, { type: 'login', user: { _id: req.params.id } }])
+    const tokenData = allowAccessTo(req, secrets, [{ type: 'admin', user: { _id: req.params.id } }, { type: 'login', user: { _id: req.params.id } }])
+    if (tokenData.account) {
+      throw new AuthorizationError('Permission denied.')
+    }
     const response = await readOne(SystemAdminModel, { id: req.params.id }, { select: { password: 0 } })
     const payload = {
       type: 'admin',

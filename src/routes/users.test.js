@@ -1075,6 +1075,25 @@ describe('users test', () => {
     expect(res.body.status).toBe(201)
   })
 
+  test('add user ignores extra body fields /v1/accounts/:accountId/users', async () => {
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const token = jwt.sign({ type: 'admin' }, secrets[0])
+    const id = new mongoose.Types.ObjectId()
+
+    const res = await request(app)
+      .post('/v1/accounts/' + account1._id + '/users')
+      .set('authorization', 'Bearer ' + token)
+      .send({ _id: id, googleProfileId: 'g123', email: 'user2@gmail.com', name: 'user2', password: 'user2Password' })
+
+    expect(res.body.status).toBe(201)
+    expect(res.body.result._id).not.toBe(id.toString())
+    const saved = await UserTestModel.findById(res.body.result._id)
+    expect(saved.googleProfileId).toBeUndefined()
+    expect(await UserTestModel.findById(id)).toBeNull()
+  })
+
   test('success add user by account admin  /v1/accounts/:accountId/users', async () => {
     const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
     await account1.save()

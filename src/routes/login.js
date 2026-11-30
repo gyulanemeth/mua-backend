@@ -1,7 +1,7 @@
 import { list, readOne, patchOne } from 'mongoose-crudl'
 import jwt from 'jsonwebtoken'
 import allowAccessTo from 'bearer-jwt-auth'
-import { AuthenticationError, MethodNotAllowedError, ValidationError, TooManyRequestsError } from 'standard-api-errors'
+import { AuthenticationError, AuthorizationError, MethodNotAllowedError, ValidationError, TooManyRequestsError } from 'standard-api-errors'
 import passport from 'passport'
 import verifyAndUpgradePassword from '../helpers/verifyAndUpgradePassword.js'
 import mfa from '../helpers/mfa.js'
@@ -791,8 +791,17 @@ export default ({
       type: 'create'
     }
     if (req.body.accountId && req.body.userId) {
+      if (req.headers.authorization) {
+        allowAccessTo(req, secrets, [
+          { type: 'invitation', user: { _id: req.body.userId }, account: { _id: req.body.accountId } },
+          { type: 'registration', user: { _id: req.body.userId }, account: { _id: req.body.accountId } }
+        ])
+      }
       const getAccount = await readOne(AccountModel, { id: req.body.accountId })
       const getUser = await readOne(UserModel, { id: req.body.userId, accountId: req.body.accountId }, { select: { password: 0, googleProfileId: 0, microsoftProfileId: 0, githubProfileId: 0 } })
+      if (!req.headers.authorization && getUser.result.verified) {
+        throw new AuthorizationError('Permission denied.')
+      }
       data.account = { _id: getAccount.result._id, name: getAccount.result.name, urlFriendlyName: getAccount.result.urlFriendlyName }
       data.user = { _id: getUser.result._id, verified: getUser.result.verified }
     }

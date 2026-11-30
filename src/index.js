@@ -34,8 +34,10 @@ if (process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET) {
     scope: ['user:email', 'read:user']
   }, (accessToken, refreshToken, profile, done) => {
     let user
-    if (profile.emails) {
-      user = { id: profile.id, email: profile.emails[0].value, name: profile.displayName, profilePicture: profile.photos[0].value }
+    const verifiedEmails = (profile.emails || []).filter(e => e.verified)
+    const email = verifiedEmails.find(e => e.primary) || verifiedEmails[0]
+    if (email) {
+      user = { id: profile.id, email: email.value, name: profile.displayName, profilePicture: profile.photos[0].value }
     }
     done(null, user)
   }))

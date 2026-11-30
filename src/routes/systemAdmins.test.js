@@ -323,6 +323,19 @@ describe('/v1/system-admins/ ', () => {
     expect(res.body.status).toBe(200)
   })
 
+  test('access-token rejects account user login token /v1/system-admins/:id', async () => {
+    const hash1 = await bcrypt.hash('user1Password', 10)
+    const user1 = new SystemAdminTestModel({ email: 'user1@gmail.com', name: 'user1', password: hash1 })
+    await user1.save()
+
+    const token = jwt.sign({ type: 'login', user: { _id: user1._id }, account: { _id: new mongoose.Types.ObjectId() } }, secrets[0])
+
+    const res = await request(app)
+      .get('/v1/system-admins/' + user1._id + '/access-token').set('authorization', 'Bearer ' + token).send()
+
+    expect(res.body.status).toBe(403)
+  })
+
   test('success refresh access-token /v1/system-admins/:id', async () => {
     const hash1 = await bcrypt.hash('user1Password', 10)
     const user1 = new SystemAdminTestModel({ email: 'user1@gmail.com', name: 'user1', password: hash1 })
