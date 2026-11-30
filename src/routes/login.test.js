@@ -1542,6 +1542,134 @@ describe('System admin login test ', () => {
     mockAuthenticate.mockRestore()
   })
 
+  test('create with provider no token verified user', async () => {
+    process.env.GOOGLE_CLIENT_ID = 'googleClientId'
+    process.env.GOOGLE_CLIENT_SECRET = 'googleSecret'
+    const mockAuthenticate = vi.spyOn(passport, 'authenticate').mockImplementation((provider, options) => {
+      return (req, res, next) => {
+        res.redirect(`https://test/provider/${provider}/callback?state=${options.state}`)
+      }
+    })
+
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const user1 = new UserTestModel({ email: 'user1@gmail.com', accountId: account1._id, verified: true })
+    await user1.save()
+
+    const response = await request(app)
+      .post('/v1/accounts/create-account/provider/google', req)
+      .send({ accountId: account1._id, userId: user1._id })
+
+    expect(response.body.status).toBe(403)
+    expect(mockAuthenticate).toHaveBeenCalledTimes(0)
+    mockAuthenticate.mockRestore()
+  })
+
+  test('create with provider invitation token', async () => {
+    process.env.GOOGLE_CLIENT_ID = 'googleClientId'
+    process.env.GOOGLE_CLIENT_SECRET = 'googleSecret'
+    const mockAuthenticate = vi.spyOn(passport, 'authenticate').mockImplementation((provider, options) => {
+      return (req, res, next) => {
+        res.redirect(`https://test/provider/${provider}/callback?state=${options.state}`)
+      }
+    })
+
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const user1 = new UserTestModel({ email: 'user1@gmail.com', accountId: account1._id, verified: false })
+    await user1.save()
+    const token = jwt.sign({ type: 'invitation', account: { _id: account1._id }, user: { _id: user1._id } }, secrets[0])
+
+    const response = await request(app)
+      .post('/v1/accounts/create-account/provider/google', req)
+      .set('authorization', 'Bearer ' + token)
+      .send({ accountId: account1._id, userId: user1._id })
+
+    expect(response.body.status).toBe(200)
+    expect(mockAuthenticate).toHaveBeenCalledTimes(1)
+    mockAuthenticate.mockRestore()
+  })
+
+  test('create with provider registration token on verified user', async () => {
+    process.env.GOOGLE_CLIENT_ID = 'googleClientId'
+    process.env.GOOGLE_CLIENT_SECRET = 'googleSecret'
+    const mockAuthenticate = vi.spyOn(passport, 'authenticate').mockImplementation((provider, options) => {
+      return (req, res, next) => {
+        res.redirect(`https://test/provider/${provider}/callback?state=${options.state}`)
+      }
+    })
+
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const user1 = new UserTestModel({ email: 'user1@gmail.com', accountId: account1._id, verified: true })
+    await user1.save()
+    const token = jwt.sign({ type: 'registration', account: { _id: account1._id }, user: { _id: user1._id } }, secrets[0])
+
+    const response = await request(app)
+      .post('/v1/accounts/create-account/provider/google', req)
+      .set('authorization', 'Bearer ' + token)
+      .send({ accountId: account1._id, userId: user1._id })
+
+    expect(response.body.status).toBe(200)
+    expect(mockAuthenticate).toHaveBeenCalledTimes(1)
+    mockAuthenticate.mockRestore()
+  })
+
+  test('create with provider token of another user', async () => {
+    process.env.GOOGLE_CLIENT_ID = 'googleClientId'
+    process.env.GOOGLE_CLIENT_SECRET = 'googleSecret'
+    const mockAuthenticate = vi.spyOn(passport, 'authenticate').mockImplementation((provider, options) => {
+      return (req, res, next) => {
+        res.redirect(`https://test/provider/${provider}/callback?state=${options.state}`)
+      }
+    })
+
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const user1 = new UserTestModel({ email: 'user1@gmail.com', accountId: account1._id, verified: false })
+    await user1.save()
+    const token = jwt.sign({ type: 'invitation', account: { _id: account1._id }, user: { _id: new mongoose.Types.ObjectId() } }, secrets[0])
+
+    const response = await request(app)
+      .post('/v1/accounts/create-account/provider/google', req)
+      .set('authorization', 'Bearer ' + token)
+      .send({ accountId: account1._id, userId: user1._id })
+
+    expect(response.body.status).toBe(403)
+    expect(mockAuthenticate).toHaveBeenCalledTimes(0)
+    mockAuthenticate.mockRestore()
+  })
+
+  test('create with provider wrong token type', async () => {
+    process.env.GOOGLE_CLIENT_ID = 'googleClientId'
+    process.env.GOOGLE_CLIENT_SECRET = 'googleSecret'
+    const mockAuthenticate = vi.spyOn(passport, 'authenticate').mockImplementation((provider, options) => {
+      return (req, res, next) => {
+        res.redirect(`https://test/provider/${provider}/callback?state=${options.state}`)
+      }
+    })
+
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const user1 = new UserTestModel({ email: 'user1@gmail.com', accountId: account1._id, verified: false })
+    await user1.save()
+    const token = jwt.sign({ type: 'login', account: { _id: account1._id }, user: { _id: user1._id } }, secrets[0])
+
+    const response = await request(app)
+      .post('/v1/accounts/create-account/provider/google', req)
+      .set('authorization', 'Bearer ' + token)
+      .send({ accountId: account1._id, userId: user1._id })
+
+    expect(response.body.status).toBe(403)
+    expect(mockAuthenticate).toHaveBeenCalledTimes(0)
+    mockAuthenticate.mockRestore()
+  })
+
   test('link with wrong provider', async () => {
     process.env.GOOGLE_CLIENT_ID = 'googleClientId'
     process.env.GOOGLE_CLIENT_SECRET = 'googleSecret'

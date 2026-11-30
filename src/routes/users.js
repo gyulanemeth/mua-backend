@@ -406,7 +406,7 @@ export default async ({
     }
     const hash = await bcrypt.hash(req.body.password, 10)
     await hooks?.checkEmail(req.body.email)
-    const newUser = await createOne(UserModel, req.params, { ...req.body, password: hash, verified: true })
+    const newUser = await createOne(UserModel, req.params, { name: req.body.name, email: req.body.email, role: req.body.role, projectsAccess: req.body.projectsAccess, password: hash, verified: true })
     if (!isClient) {
       hooks?.createNewUser?.post({ accountId: req.params.accountId, name: newUser.result.name, email: newUser.result.email })
     }
