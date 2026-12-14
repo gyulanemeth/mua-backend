@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { list, readOne, patchOne } from 'mongoose-crudl'
 import jwt from 'jsonwebtoken'
 import allowAccessTo from 'bearer-jwt-auth'
@@ -14,6 +15,16 @@ export default ({
 }) => {
   const secrets = process.env.SECRETS.split(' ')
   const failedTwoFactor = {}
+  const failedLoginCodes = {}
+  const hashLoginCode = (email, code) => crypto.createHmac('sha256', secrets[0]).update(`${email}:${code}`).digest('hex')
+  const sendLoginCode = async (email, accounts) => {
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0')
+    if (accounts.length) {
+      await sendLogin(email, process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_LOGIN_CODE, { code })
+    }
+    const codeToken = jwt.sign({ type: 'login-code', email, accounts, codeHash: hashLoginCode(email, code) }, secrets[0], { expiresIn: '15m' })
+    return { status: 201, result: { success: true, codeToken } }
+  }
   const encodeState = (data) => jwt.sign({ type: 'provider-state', data }, secrets[0], { expiresIn: '15m' })
   const decodeState = (state) => {
     try {
@@ -413,7 +424,13 @@ export default ({
         throw new Error()
       }
     } catch (error) {
+      if (req.body.withCode) {
+        return sendLoginCode(email, [])
+      }
       return { status: 201, result: { success: true } }
+    }
+    if (req.body.withCode) {
+      return sendLoginCode(email, [{ _id: getAccount.result.items[0]._id, name: getAccount.result.items[0].name, urlFriendlyName: getAccount.result.items[0].urlFriendlyName, logo: getAccount.result.items[0].logo }])
     }
     const magicLinkPayload = {
       type: 'magic-link',
@@ -442,6 +459,11 @@ export default ({
     await validateCaptcha(req)
     req.body.email = String(req.body.email).toLowerCase()
     const findUserIds = await list(UserModel, { email: req.body.email }, { select: { accountId: 1 }, limit: 'unlimited' })
+    if (req.body.withCode) {
+      const accountIds = findUserIds.result.items.map(item => item.accountId.toString())
+      const codeAccounts = await list(AccountModel, {}, { filter: { _id: { $in: accountIds } }, select: { name: 1, urlFriendlyName: 1, logo: 1, _id: 1 }, limit: 'unlimited' })
+      return sendLoginCode(req.body.email, codeAccounts.result.items)
+    }
     if (findUserIds.result.count === 0) {
       return { status: 201, result: { success: true } }
     }
@@ -490,6 +512,21 @@ export default ({
         info: info.result.info
       }
     }
+  })
+
+  apiServer.post('/v1/accounts/login/code', async req => {
+    const data = allowAccessTo(req, secrets, [{ type: 'login-code' }])
+    const attempts = failedLoginCodes[data.email] || { count: 0, at: 0 }
+    if (attempts.count >= 5 && Date.now() - attempts.at < 15 * 60 * 1000) {
+      throw new TooManyRequestsError('Too many invalid codes. Please try again later.')
+    }
+    if (!data.accounts.length || hashLoginCode(data.email, String(req.body.code)) !== data.codeHash) {
+      failedLoginCodes[data.email] = { count: attempts.count + 1, at: Date.now() }
+      throw new AuthenticationError('Invalid code')
+    }
+    delete failedLoginCodes[data.email]
+    const token = jwt.sign({ type: 'login', user: { email: data.email }, accounts: data.accounts }, secrets[0], { expiresIn: '24h' })
+    return { status: 200, result: { loginToken: token } }
   })
 
   apiServer.post('/v1/accounts/:id/login/magic-link/verify', async req => {
