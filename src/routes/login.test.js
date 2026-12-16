@@ -76,6 +76,7 @@ describe('Accounts login test ', () => {
     process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_INVITATION = '123123'
     process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_LOGIN_SELECT = '123123'
     process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_MAGIC_LINK = '123123'
+    process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_LOGIN_CODE = '123123'
     process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_VERIFY_EMAIL = '123123'
     process.env.BLUEFOX_TEMPLATE_ID_ADMIN_VERIFY_EMAIL = '123123'
     process.env.BLUEFOX_TEMPLATE_ID_ADMIN_FORGOT_PASSWORD = '123123'
@@ -2480,5 +2481,135 @@ describe('System admin login test ', () => {
       .post('/v1/system-admins/login')
       .send({ email: { $ne: null }, password: 'anything' })
     expect(resAdmin.body.status).toBe(401)
+  })
+  const mockCodeEmail = () => {
+    const fetchSpy = vi.spyOn(global, 'fetch')
+    fetchSpy.mockImplementation(async (url) => {
+      if (url === process.env.BLUEFOX_TRANSACTIONAL_EMAIL_API_URL) {
+        return { ok: true, headers: { get: () => 'application/json' }, json: () => Promise.resolve({ result: { info: 'sent' }, status: 200 }) }
+      }
+      return { json: () => Promise.resolve({ success: true }) }
+    })
+    process.env.TURNSTILE_SECRET_KEY = 'test-secret-key'
+    return fetchSpy
+  }
+
+  const sentCode = (fetchSpy) => {
+    const call = fetchSpy.mock.calls.find(([url]) => url === process.env.BLUEFOX_TRANSACTIONAL_EMAIL_API_URL)
+    return JSON.parse(call[1].body).data.code
+  }
+
+  test('login with code sends a code and the code returns a login token with the accounts', async () => {
+    const fetchSpy = mockCodeEmail()
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+    const account2 = new AccountTestModel({ name: 'accountExample2', urlFriendlyName: 'urlFriendlyNameExample2' })
+    await account2.save()
+    await new UserTestModel({ email: 'user1@gmail.com', name: 'user1', accountId: account1._id, verified: true }).save()
+    await new UserTestModel({ email: 'user1@gmail.com', name: 'user1', accountId: account2._id, verified: true }).save()
+
+    const res = await request(app)
+      .post('/v1/accounts/login')
+      .send({ email: 'user1@gmail.com', turnstileToken: 'valid-turnstile-token', withCode: true })
+
+    expect(res.body.status).toBe(201)
+    const emailCall = fetchSpy.mock.calls.find(([url]) => url === process.env.BLUEFOX_TRANSACTIONAL_EMAIL_API_URL)
+    expect(JSON.parse(emailCall[1].body).transactionalId).toBe(process.env.BLUEFOX_TEMPLATE_ID_ACCOUNT_LOGIN_CODE)
+    const code = sentCode(fetchSpy)
+    expect(code).toMatch(/^[0-9]{6}$/)
+    fetchSpy.mockRestore()
+
+    const verify = await request(app)
+      .post('/v1/accounts/login/code')
+      .set('authorization', 'Bearer ' + res.body.result.codeToken)
+      .send({ code })
+
+    expect(verify.body.status).toBe(200)
+    const loginToken = jwt.decode(verify.body.result.loginToken)
+    expect(loginToken.type).toBe('login')
+    expect(loginToken.user.email).toBe('user1@gmail.com')
+    expect(loginToken.accounts.map(a => a.name).sort()).toEqual(['accountExample1', 'accountExample2'])
+
+    const select = await request(app)
+      .post('/v1/accounts/' + account2._id + '/login/select')
+      .set('authorization', 'Bearer ' + verify.body.result.loginToken)
+      .send()
+    expect(select.body.status).toBe(200)
+    expect(select.body.result.loginToken).toBeDefined()
+  })
+
+  test('login with code and unknown email returns a code token but sends nothing', async () => {
+    const fetchSpy = mockCodeEmail()
+
+    const res = await request(app)
+      .post('/v1/accounts/login')
+      .send({ email: 'notfound@gmail.com', turnstileToken: 'valid-turnstile-token', withCode: true })
+
+    expect(res.body.status).toBe(201)
+    expect(res.body.result.codeToken).toBeDefined()
+    expect(fetchSpy.mock.calls.find(([url]) => url === process.env.BLUEFOX_TRANSACTIONAL_EMAIL_API_URL)).toBeUndefined()
+    fetchSpy.mockRestore()
+
+    const verify = await request(app)
+      .post('/v1/accounts/login/code')
+      .set('authorization', 'Bearer ' + res.body.result.codeToken)
+      .send({ code: '123456' })
+    expect(verify.body.status).toBe(401)
+  })
+
+  test('send magic link with urlFriendlyName and code returns a login token for that account', async () => {
+    const fetchSpy = mockCodeEmail()
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+    await new UserTestModel({ email: 'user1@gmail.com', name: 'user1', accountId: account1._id, verified: true }).save()
+
+    const res = await request(app)
+      .post('/v1/accounts/' + account1.urlFriendlyName + '/login/url-friendly-name/magic-link')
+      .send({ email: 'user1@gmail.com', turnstileToken: 'valid-turnstile-token', withCode: true })
+
+    expect(res.body.status).toBe(201)
+    const code = sentCode(fetchSpy)
+    fetchSpy.mockRestore()
+
+    const verify = await request(app)
+      .post('/v1/accounts/login/code')
+      .set('authorization', 'Bearer ' + res.body.result.codeToken)
+      .send({ code })
+    expect(verify.body.status).toBe(200)
+    expect(jwt.decode(verify.body.result.loginToken).accounts.map(a => a.urlFriendlyName)).toEqual(['urlFriendlyNameExample1'])
+  })
+
+  test('send magic link with urlFriendlyName, code and unknown email returns a code token', async () => {
+    const fetchSpy = mockCodeEmail()
+
+    const res = await request(app)
+      .post('/v1/accounts/doesNotExist/login/url-friendly-name/magic-link')
+      .send({ email: 'notfound@gmail.com', turnstileToken: 'valid-turnstile-token', withCode: true })
+
+    fetchSpy.mockRestore()
+    expect(res.body.status).toBe(201)
+    expect(jwt.decode(res.body.result.codeToken).accounts).toEqual([])
+  })
+
+  test('login code locks after too many invalid codes', async () => {
+    const fetchSpy = mockCodeEmail()
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+    await new UserTestModel({ email: 'locked@gmail.com', name: 'user1', accountId: account1._id, verified: true }).save()
+
+    const res = await request(app)
+      .post('/v1/accounts/login')
+      .send({ email: 'locked@gmail.com', turnstileToken: 'valid-turnstile-token', withCode: true })
+    const code = sentCode(fetchSpy)
+    fetchSpy.mockRestore()
+    const wrong = code === '000000' ? '111111' : '000000'
+
+    for (let i = 0; i < 5; i++) {
+      const attempt = await request(app).post('/v1/accounts/login/code').set('authorization', 'Bearer ' + res.body.result.codeToken).send({ code: wrong })
+      expect(attempt.body.status).toBe(401)
+    }
+
+    const locked = await request(app).post('/v1/accounts/login/code').set('authorization', 'Bearer ' + res.body.result.codeToken).send({ code })
+    expect(locked.body.status).toBe(429)
   })
 })
