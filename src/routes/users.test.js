@@ -988,6 +988,27 @@ describe('users test', () => {
     expect(res.body.result.items[0].twoFactor).toBeUndefined()
   })
 
+  test('get users list returns sign-in methods as booleans only /v1/accounts/:accountId/users', async () => {
+    const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
+    await account1.save()
+
+    const hash1 = await bcrypt.hash('user1Password', 10)
+    await UserTestModel.create({ email: 'user1@gmail.com', name: 'user1', password: hash1, googleProfileId: 'google123', accountId: account1._id })
+    await UserTestModel.create({ email: 'user2@gmail.com', name: 'user2', githubProfileId: 'gh123', microsoftProfileId: 'ms123', accountId: account1._id })
+
+    const token = jwt.sign({ type: 'admin' }, secrets[0])
+
+    const res = await request(app)
+      .get('/v1/accounts/' + account1._id + '/users')
+      .set('authorization', 'Bearer ' + token)
+      .send()
+
+    expect(res.body.status).toBe(200)
+    const byEmail = Object.fromEntries(res.body.result.items.map(u => [u.email, u]))
+    expect(byEmail['user1@gmail.com']).toMatchObject({ password: true, googleProfileId: true, microsoftProfileId: false, githubProfileId: false })
+    expect(byEmail['user2@gmail.com']).toMatchObject({ password: false, googleProfileId: false, microsoftProfileId: true, githubProfileId: true })
+  })
+
   test('update user role ignores fields other than role and projectsAccess /v1/accounts/:accountId/users/:id/role', async () => {
     const account1 = new AccountTestModel({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1' })
     await account1.save()

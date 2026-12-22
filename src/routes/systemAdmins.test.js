@@ -130,6 +130,25 @@ describe('/v1/system-admins/ ', () => {
     expect(res.body.result.count).toBe(3)
   })
 
+  test('get admin list hides passwords and two-factor secrets', async () => {
+    const hash1 = await bcrypt.hash('user1Password', 10)
+    await new SystemAdminTestModel({ email: 'user1@gmail.com', name: 'user1', password: hash1, twoFactor: { enabled: true, secret: 'secret', recoverySecret: 'recovery' } }).save()
+    await new SystemAdminTestModel({ email: 'user2@gmail.com' }).save()
+
+    const token = jwt.sign({ type: 'admin' }, secrets[0])
+
+    const res = await request(app)
+      .get('/v1/system-admins/').query({ sort: { email: 1 } }).set('authorization', 'Bearer ' + token).send()
+
+    expect(res.body.status).toBe(200)
+    const [user1, user2] = res.body.result.items
+    expect(user1.password).toBeUndefined()
+    expect(user1.invitationAccepted).toBe(true)
+    expect(user1.googleProfileId).toBe(false)
+    expect(user1.twoFactor).toEqual({ enabled: true })
+    expect(user2.invitationAccepted).toBe(false)
+  })
+
   test('success disconnect admin from google', async () => {
     const hash1 = await bcrypt.hash('user1Password', 10)
     const user1 = new SystemAdminTestModel({ email: 'user1@gmail.com', name: 'user1', password: hash1, googleProfileId: '123132' })
