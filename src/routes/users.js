@@ -392,7 +392,14 @@ export default async ({
   apiServer.get('/v1/accounts/:accountId/users', async req => {
     allowAccessTo(req, secrets, [{ type: 'admin' }, { type: 'user', role: 'user', account: { _id: req.params.accountId } }, { type: 'user', role: 'admin', account: { _id: req.params.accountId } }])
     await readOne(AccountModel, { id: req.params.accountId }, req.query)
-    const userList = await list(UserModel, { accountId: req.params.accountId }, { ...req.query, select: { password: 0, googleProfileId: 0, microsoftProfileId: 0, githubProfileId: 0, twoFactor: 0 } })
+    const userList = await list(UserModel, { accountId: req.params.accountId }, { ...req.query, select: { twoFactor: 0 } })
+    userList.result.items = userList.result.items.map(user => ({
+      ...user,
+      password: !!user.password,
+      googleProfileId: !!user.googleProfileId,
+      microsoftProfileId: !!user.microsoftProfileId,
+      githubProfileId: !!user.githubProfileId
+    }))
     return userList
   })
 

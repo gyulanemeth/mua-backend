@@ -87,8 +87,25 @@ export default async ({
       return response
     }
     const response = await list(AccountModel, req.params, req.query)
-    return response
+    return withAdminDetails(response)
   })
+
+  const withAdminDetails = async (response) => {
+    const accounts = response.result.items
+    const users = await list(UserModel, {}, { filter: { accountId: { $in: accounts.map(a => a._id) } }, select: { accountId: 1, email: 1, role: 1 }, sort: { createdAt: 1 }, limit: 'unlimited' })
+    const ips = accounts.map(a => a.registrationInfo?.ip).filter(Boolean)
+    const sameIp = await list(AccountModel, {}, { filter: { 'registrationInfo.ip': { $in: ips } }, select: { 'registrationInfo.ip': 1 }, limit: 'unlimited' })
+    response.result.items = accounts.map(account => {
+      const accountUsers = users.result.items.filter(u => String(u.accountId) === String(account._id))
+      return {
+        ...account,
+        usersCount: accountUsers.length,
+        admins: accountUsers.filter(u => u.role === 'admin').map(u => u.email),
+        sameIpCount: sameIp.result.items.filter(a => a.registrationInfo.ip === account.registrationInfo?.ip).length
+      }
+    })
+    return response
+  }
 
   apiServer.post('/v1/accounts/', async req => {
     allowAccessTo(req, secrets, [{ type: 'admin' }])
@@ -164,11 +181,9 @@ export default async ({
     if (req.body.user.password && (req.body.user.password !== req.body.user.newPasswordAgain)) {
       throw new ValidationError("Validation error passwords didn't match ")
     }
-    const newAccount = await createOne(AccountModel, req.params, { name: req.body.account.name, urlFriendlyName: req.body.account.urlFriendlyName, utmTags: req.body.account.utmTags || [] })
     const userData = {
       name: req.body.user.name,
-      email: req.body.user.email,
-      accountId: newAccount.result._id
+      email: req.body.user.email
     }
     if (req.body.user.password) {
       const hash = await bcrypt.hash(req.body.user.password, 10)
@@ -180,6 +195,14 @@ export default async ({
       userData.role = 'admin'
       userData.verified = true
     }
+    const registrationInfo = {
+      ip: req.headers['x-real-ip'] || req.ip,
+      userAgent: req.headers['user-agent'],
+      referer: req.headers.referer,
+      email: userData.email
+    }
+    const newAccount = await createOne(AccountModel, req.params, { name: req.body.account.name, urlFriendlyName: req.body.account.urlFriendlyName, utmTags: req.body.account.utmTags || [], registrationInfo })
+    userData.accountId = newAccount.result._id
     let newUser
     try {
       await hooks?.checkEmail(userData.email)

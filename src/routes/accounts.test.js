@@ -22,7 +22,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const AccountTestModel = mongoose.model('AccountTest', new mongoose.Schema({
   name: { type: String },
   urlFriendlyName: { type: String, unique: true },
-  logo: { type: String }
+  logo: { type: String },
+  registrationInfo: { ip: String, userAgent: String, referer: String, email: String }
 }, { timestamps: true }))
 
 const UserTestModel = mongoose.model('UserTest', new mongoose.Schema({
@@ -285,6 +286,47 @@ describe('accounts test', () => {
 
     expect(res.body.status).toBe(200)
     expect(res.body.result.items.length).toBe(0)
+  })
+
+  test('get all accounts returns users count, admins and same ip count   /v1/accounts/', async () => {
+    const account1 = await AccountTestModel.create({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1', registrationInfo: { ip: '198.51.100.7' } })
+    const account2 = await AccountTestModel.create({ name: 'accountExample2', urlFriendlyName: 'urlFriendlyNameExample2', registrationInfo: { ip: '198.51.100.7' } })
+    const account3 = await AccountTestModel.create({ name: 'accountExample3', urlFriendlyName: 'urlFriendlyNameExample3' })
+
+    await UserTestModel.create({ email: 'admin1@gmail.com', name: 'admin1', role: 'admin', accountId: account1._id })
+    await UserTestModel.create({ email: 'user1@gmail.com', name: 'user1', role: 'user', accountId: account1._id })
+    await UserTestModel.create({ email: 'admin2@gmail.com', name: 'admin2', role: 'admin', accountId: account1._id })
+    await UserTestModel.create({ email: 'user2@gmail.com', name: 'user2', role: 'user', accountId: account2._id })
+
+    const token = jwt.sign({ type: 'admin' }, secrets[0])
+
+    const res = await request(app)
+      .get('/v1/accounts/')
+      .set('authorization', 'Bearer ' + token)
+      .send()
+
+    expect(res.body.status).toBe(200)
+    const byId = Object.fromEntries(res.body.result.items.map(a => [a._id, a]))
+    expect(byId[account1._id]).toMatchObject({ usersCount: 3, admins: ['admin1@gmail.com', 'admin2@gmail.com'], sameIpCount: 2 })
+    expect(byId[account2._id]).toMatchObject({ usersCount: 1, admins: [], sameIpCount: 2 })
+    expect(byId[account3._id]).toMatchObject({ usersCount: 0, admins: [], sameIpCount: 0 })
+  })
+
+  test('get accounts filtered by signup ip   /v1/accounts/', async () => {
+    await AccountTestModel.create({ name: 'accountExample1', urlFriendlyName: 'urlFriendlyNameExample1', registrationInfo: { ip: '198.51.100.7' } })
+    await AccountTestModel.create({ name: 'accountExample2', urlFriendlyName: 'urlFriendlyNameExample2', registrationInfo: { ip: '203.0.113.24' } })
+
+    const token = jwt.sign({ type: 'admin' }, secrets[0])
+
+    const res = await request(app)
+      .get('/v1/accounts/')
+      .query({ 'filter[registrationInfo.ip]': '198.51.100.7' })
+      .set('authorization', 'Bearer ' + token)
+      .send()
+
+    expect(res.body.status).toBe(200)
+    expect(res.body.result.items.length).toBe(1)
+    expect(res.body.result.items[0].name).toBe('accountExample1')
   })
 
   test('success get accounts filtered by user email containing + sign   /v1/accounts/', async () => {
@@ -678,6 +720,59 @@ describe('accounts test', () => {
       })
 
     expect(res.body.status).toBe(200)
+    await fetchSpy.mockRestore()
+  })
+
+  test('create account saves registration info from request headers   /v1/accounts/create', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch')
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: () => Promise.resolve({ result: { success: true }, status: 200 })
+    })
+
+    const captchaData = await captcha.generate(secrets)
+
+    const res = await request(app)
+      .post('/v1/accounts/create')
+      .set('x-real-ip', '203.0.113.24')
+      .set('user-agent', 'test browser')
+      .set('referer', 'https://app.example.com/accounts/create')
+      .send({
+        captchaText: captchaData.text,
+        captchaProbe: captchaData.probe,
+        user: { name: 'user1', email: 'user1@gmail.com', password: 'userPassword', newPasswordAgain: 'userPassword' },
+        account: { name: 'account1', urlFriendlyName: 'account1UrlFriendlyName' }
+      })
+
+    expect(res.body.status).toBe(200)
+    const account = await AccountTestModel.findOne({ urlFriendlyName: 'account1UrlFriendlyName' })
+    expect(account.registrationInfo.toObject()).toEqual({ ip: '203.0.113.24', userAgent: 'test browser', referer: 'https://app.example.com/accounts/create', email: 'user1@gmail.com' })
+    await fetchSpy.mockRestore()
+  })
+
+  test('create account without x-real-ip header saves the connection ip   /v1/accounts/create', async () => {
+    const fetchSpy = vi.spyOn(global, 'fetch')
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: () => Promise.resolve({ result: { success: true }, status: 200 })
+    })
+
+    const captchaData = await captcha.generate(secrets)
+
+    const res = await request(app)
+      .post('/v1/accounts/create')
+      .send({
+        captchaText: captchaData.text,
+        captchaProbe: captchaData.probe,
+        user: { name: 'user1', email: 'user1@gmail.com', password: 'userPassword', newPasswordAgain: 'userPassword' },
+        account: { name: 'account1', urlFriendlyName: 'account1UrlFriendlyName' }
+      })
+
+    expect(res.body.status).toBe(200)
+    const account = await AccountTestModel.findOne({ urlFriendlyName: 'account1UrlFriendlyName' })
+    expect(account.registrationInfo.ip).toMatch(/127\.0\.0\.1|::1/)
     await fetchSpy.mockRestore()
   })
 

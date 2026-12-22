@@ -43,9 +43,10 @@ export default async ({
 
   apiServer.get('/v1/system-admins/', async req => {
     allowAccessTo(req, secrets, [{ type: 'admin' }])
-    const response = await list(SystemAdminModel, req.params, req.query)
+    const response = await list(SystemAdminModel, req.params, { ...req.query, select: { 'twoFactor.secret': 0, 'twoFactor.recoverySecret': 0 } })
     response.result.items = response.result.items.map(user => {
       user.invitationAccepted = !!user.password
+      user.googleProfileId = !!user.googleProfileId
       delete user.password
       return user
     })
